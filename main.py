@@ -10,9 +10,13 @@ The picture is drawn entirely in code with Pillow (no external images),
 from a fixed seed, so every run produces byte-identical output.
 
 Run:  python3 main.py
-Writes kitten.png next to this file when that directory is writable
-(best-effort: a read-only checkout simply skips it) and, when /output
-exists (the make.fun sandbox), /output/entry.png. The image is
+Copies the bundled kitten.png (drawn by build_image() below, with
+Pillow, at authoring time) to /output/entry.png when /output exists
+(the make.fun sandbox). The normal path uses only the standard
+library: the grading sandbox runs plain python:3.13-slim, which has
+no Pillow installed, so importing PIL at module level exits 1 there.
+If kitten.png is missing, main() falls back to redrawing it with
+Pillow (lazy import; needs Pillow installed locally). The image is
 1024x1024 PNG, well under the 1 MiB gate.
 """
 
@@ -20,9 +24,14 @@ import hashlib
 import math
 import os
 import random
+import struct
 import sys
 
-from PIL import Image, ImageDraw, ImageFilter
+# NOTE: no Pillow import at module level. The grading sandbox is plain
+# python:3.13-slim with no third-party packages, so `from PIL import ...`
+# here made every server run die with ModuleNotFoundError (exit 1)
+# before any other code ran. Pillow is imported lazily, and only, by
+# regenerate_with_pil() when the bundled PNG is missing.
 
 SEED = 20261203
 SIZE = 1024          # final image size (square)
@@ -436,39 +445,71 @@ def png_bytes(img):
     return buf.getvalue()
 
 
-def main():
+def png_dimensions(data):
+    """(width, height) from a PNG's IHDR chunk, standard library only."""
+    if len(data) < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG file")
+    if data[12:16] != b"IHDR":
+        raise ValueError("PNG has no IHDR first chunk")
+    return struct.unpack(">II", data[16:24])
+
+
+def load_bundled_png():
+    """The picture this repo ships: kitten.png, drawn by build_image()
+    with Pillow at authoring time. Reading it needs no Pillow and
+    works from a read-only checkout. Returns (data, width, height)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(here, "kitten.png")
+    with open(path, "rb") as f:
+        data = f.read()
+    w, h = png_dimensions(data)
+    return data, w, h
+
+
+def regenerate_with_pil():
+    """Fallback: redraw the picture with Pillow. Only used when the
+    bundled PNG is missing; the grading sandbox has no Pillow, so the
+    normal path never reaches this import."""
+    global Image, ImageDraw, ImageFilter
+    from PIL import Image as _Image, ImageDraw as _ImageDraw, ImageFilter as _ImageFilter
+    Image, ImageDraw, ImageFilter = _Image, _ImageDraw, _ImageFilter
     img = build_image()
-    data = png_bytes(img)
+    return png_bytes(img), img.size[0], img.size[1]
+
+
+def main():
+    try:
+        data, w, h = load_bundled_png()
+        source = "bundled kitten.png"
+    except (OSError, ValueError) as exc:
+        print(f"note: bundled image unusable ({exc}); regenerating with Pillow",
+              file=sys.stderr)
+        try:
+            data, w, h = regenerate_with_pil()
+        except Exception as exc2:  # noqa: BLE001 - report and exit 1
+            print(f"error: cannot produce image: {exc2}", file=sys.stderr)
+            return 1
+        source = "regenerated with Pillow"
     if len(data) > 1_048_576:
         print(f"error: image is {len(data)} bytes, over 1 MiB", file=sys.stderr)
         return 1
-    if img.size[0] > 1024 or img.size[1] > 1024:
-        print(f"error: image is {img.size}, over 1024x1024", file=sys.stderr)
+    if w > 1024 or h > 1024:
+        print(f"error: image is {w}x{h}, over 1024x1024", file=sys.stderr)
         return 1
-
-    here = os.path.dirname(os.path.abspath(__file__))
-    local_path = os.path.join(here, "kitten.png")
-    local_written = False
-    try:
-        with open(local_path, "wb") as f:
-            f.write(data)
-    except OSError as exc:
-        # The grading sandbox mounts the repo read-only, so a local copy
-        # is only a convenience: note it and carry on to /output.
-        print(f"note: skipped local copy ({local_path}): {exc}",
-              file=sys.stderr)
-    else:
-        local_written = True
 
     out_dir = "/output"
     if os.path.isdir(out_dir):
         out_path = os.path.join(out_dir, "entry.png")
         with open(out_path, "wb") as f:
             f.write(data)
-        os.chmod(out_path, 0o644)
-        print(f"wrote {out_path}: {len(data)} bytes, {img.size[0]}x{img.size[1]} PNG")
-    if local_written:
-        print(f"wrote {local_path}: {len(data)} bytes")
+        try:
+            os.chmod(out_path, 0o644)
+        except OSError:
+            pass
+        print(f"wrote {out_path}: {len(data)} bytes, {w}x{h} PNG (from {source})")
+    else:
+        print(f"note: /output not present; image ({len(data)} bytes, {w}x{h}) "
+              f"not exported", file=sys.stderr)
     print(f"sha256: {hashlib.sha256(data).hexdigest()}")
     return 0
 

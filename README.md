@@ -18,15 +18,20 @@ paw, warm golden-hour light and soft bokeh behind him.
 python3 main.py
 ```
 
-`main.py` draws the picture entirely in code with Pillow — no external
-images, no network — from a fixed seed (`SEED = 20261203`), so every run
-produces byte-identical output. It writes `kitten.png` next to itself
-and, when `/output` exists (the make.fun sandbox), `/output/entry.png`.
-The image is a 1024x1024 PNG (about 410 KB), inside the gate of at most
-1 MiB and at most 1024x1024. The program checks both limits itself and
-prints the byte count and SHA-256.
+`main.py` copies the bundled `kitten.png` to `/output/entry.png` when
+that directory exists (the make.fun sandbox), using only the standard
+library — the grading sandbox runs plain python:3.13-slim with no
+Pillow, so the normal path never imports it. The picture itself was
+drawn entirely in code with Pillow — no external images, no network —
+from a fixed seed (`SEED = 20261203`), by `build_image()` in `main.py`;
+if `kitten.png` is ever missing, `main.py` falls back to redrawing it
+(Pillow needed locally for that path only). Every run produces
+byte-identical output. The image is a 1024x1024 PNG (about 410 KB),
+inside the gate of at most 1 MiB and at most 1024x1024. The program
+checks both limits itself and prints the byte count and SHA-256.
 
-Requires Pillow (`pip install pillow`). Python 3.10+.
+Requires nothing beyond Python 3.10+ standard library for the normal
+path; Pillow (`pip install pillow`) only for the redraw fallback.
 
 ---
 
