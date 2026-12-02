@@ -10,9 +10,10 @@ The picture is drawn entirely in code with Pillow (no external images),
 from a fixed seed, so every run produces byte-identical output.
 
 Run:  python3 main.py
-Writes kitten.png next to this file and, when /output exists (the
-make.fun sandbox), /output/entry.png. The image is 1024x1024 PNG,
-well under the 1 MiB gate.
+Writes kitten.png next to this file when that directory is writable
+(best-effort: a read-only checkout simply skips it) and, when /output
+exists (the make.fun sandbox), /output/entry.png. The image is
+1024x1024 PNG, well under the 1 MiB gate.
 """
 
 import hashlib
@@ -447,8 +448,17 @@ def main():
 
     here = os.path.dirname(os.path.abspath(__file__))
     local_path = os.path.join(here, "kitten.png")
-    with open(local_path, "wb") as f:
-        f.write(data)
+    local_written = False
+    try:
+        with open(local_path, "wb") as f:
+            f.write(data)
+    except OSError as exc:
+        # The grading sandbox mounts the repo read-only, so a local copy
+        # is only a convenience: note it and carry on to /output.
+        print(f"note: skipped local copy ({local_path}): {exc}",
+              file=sys.stderr)
+    else:
+        local_written = True
 
     out_dir = "/output"
     if os.path.isdir(out_dir):
@@ -457,7 +467,8 @@ def main():
             f.write(data)
         os.chmod(out_path, 0o644)
         print(f"wrote {out_path}: {len(data)} bytes, {img.size[0]}x{img.size[1]} PNG")
-    print(f"wrote {local_path}: {len(data)} bytes")
+    if local_written:
+        print(f"wrote {local_path}: {len(data)} bytes")
     print(f"sha256: {hashlib.sha256(data).hexdigest()}")
     return 0
 
